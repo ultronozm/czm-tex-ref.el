@@ -66,6 +66,8 @@ The reader might be familiar with [[https://www.gnu.org/software/auctex/manual/r
 
 In =czm-tex-ref=, the label and reference features are combined into a single function, =czm-tex-ref-label=.  This uses [[https://github.com/minad/consult][consult]] to select a line in the current buffer that either contains a label (or an environment opening line just above a label), or where it makes sense to insert one.  In the latter case, a new label is inserted at the appropriate position.  In either case, a reference to the label is copied to the kill ring.
 
+Selecting a display opened with =\[= converts its =\[ ... \]= delimiters to =\begin{equation} ... \end{equation}=, adds a label (or reuses an existing one), and copies an =\eqref{...}= reference.  Starred environments such as =equation*= are likewise numbered when adding a label.
+
 To illustrate, compare how you would insert a reference to an unlabelled equation that occurred at some earlier point in your document.  In [[https://www.gnu.org/software/auctex/manual/reftex/index.html][reftex]], you would
 - navigate to the equation,
 - run =refex-label= ~C-c (~ to insert a label,

@@ -157,5 +157,63 @@
             (should (equal (buffer-string)
                            (concat "\\begin{proposition}\\label{new}" tail)))))))))
 
+(ert-deftest czm-tex-ref-tests-display-candidates ()
+  (dolist (case '(("\\[\n x\n\\]" t)
+                  ("  \\[ x \\]" t)
+                  ("Text \\[ x \\]" t)
+                  ("% \\[" nil)
+                  ("\\\\[" nil)
+                  ("\\]" nil)))
+    (with-temp-buffer
+      (LaTeX-mode)
+      (insert (car case))
+      (goto-char (point-min))
+      (should (eq (not (null (czm-tex-ref--line-for-label-p))) (cadr case))))
+    (with-temp-buffer
+      (LaTeX-mode)
+      (insert (car case))
+      (goto-char (point-min))
+      (let ((czm-tex-ref-labelable-environments '("theorem")))
+        (should-not (czm-tex-ref--line-for-label-p))))))
+
+(ert-deftest czm-tex-ref-tests-label-bracketed-display ()
+  (dolist (case '(("\\[\n  x\n\\]"
+                   "\\begin{equation}\\label{new}\n  x\n\\end{equation}")
+                  ("  \\[ x \\]"
+                   "  \\begin{equation}\\label{new} x \\end{equation}")
+                  ("\\[ % comment\n x % \\]\n\\]"
+                   "\\begin{equation}\\label{new} % comment\n x % \\]\n\\end{equation}")
+                  ("\\[\\label{new}\n x\n\\]"
+                   "\\begin{equation}\\label{new}\n x\n\\end{equation}")
+                  ("\\[\n  \\label{new}\n x\n\\]"
+                   "\\begin{equation}\n  \\label{new}\n x\n\\end{equation}")))
+    (with-temp-buffer
+      (LaTeX-mode)
+      (insert (car case))
+      (let ((kill-ring nil)
+            (czm-tex-ref-insert-label-function
+             (lambda ()
+               (should (equal (LaTeX-current-environment) "equation"))
+               (insert "\\label{new}")
+               "new")))
+        (cl-letf (((symbol-function 'consult--location-state) (lambda (_) nil))
+                  ((symbol-function 'consult--read)
+                   (lambda (candidates &rest _)
+                     (should candidates)
+                     (goto-char (point-min)))))
+          (czm-tex-ref-label)
+          (should (equal (buffer-string) (cadr case)))
+          (should (equal (substring-no-properties (car kill-ring))
+                         "\\eqref{new}")))))))
+
+(ert-deftest czm-tex-ref-tests-unclosed-display-is-unchanged ()
+  (dolist (contents '("\\[ x" "\\[ x\n% \\]" "\\[ x\n\\[ y \\]"))
+    (with-temp-buffer
+      (LaTeX-mode)
+      (insert contents)
+      (goto-char (point-min))
+      (should-error (czm-tex-ref--number-display) :type 'user-error)
+      (should (equal (buffer-string) contents)))))
+
 (provide 'czm-tex-ref-tests)
 ;;; czm-tex-ref-tests.el ends here

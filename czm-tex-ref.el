@@ -128,6 +128,30 @@ prefix."
 ;;               (seq-filter (lambda (x) (eq (cadr x) 'LaTeX-env-label))
 ;;                           filtered-environment-list)))))
 
+(defun czm-tex-ref--search-display-delimiter (regexp &optional limit)
+  "Search for a display delimiter matching REGEXP before LIMIT.
+Ignore escaped delimiters and delimiters in comments."
+  (catch 'found
+    (while (re-search-forward regexp limit t)
+      (when (and (not (TeX-escaped-p (match-beginning 0)))
+                 (not (TeX-in-comment)))
+        (throw 'found (point))))))
+
+(defun czm-tex-ref--number-display ()
+  "Convert a bracketed display opening on this line to an equation.
+Return non-nil if a display was converted, preserving point."
+  (save-excursion
+    (when (czm-tex-ref--search-display-delimiter "\\\\\\[" (line-end-position))
+      (let ((beg (match-beginning 0)))
+        (unless (and (czm-tex-ref--search-display-delimiter "\\\\[][]")
+                     (equal (match-string 0) "\\]"))
+          (user-error "No matching \\] for display"))
+        (replace-match "\\end{equation}" t t)
+        (goto-char beg)
+        (delete-char 2)
+        (insert "\\begin{equation}")
+        t))))
+
 (defun czm-tex-ref--line-for-label-p ()
   "Return whether the line is suitable for labeling.
 This function should be called at the beginning of a line."
@@ -136,6 +160,9 @@ This function should be called at the beginning of a line."
          (concat "\\(?:"
                  (mapconcat #'identity reftex-label-regexps "\\|") "\\)")))
     (or
+     (and (member "equation" valid-environments)
+          (save-excursion
+            (czm-tex-ref--search-display-delimiter "\\\\\\[" (line-end-position))))
      (and (looking-at "^.*\\\\begin{\\([^}]+\\)}\\(.*\\)$")
           (let ((name (match-string 1)))
             (or (member name valid-environments)
@@ -423,7 +450,8 @@ of the immediately following line (after indentation) is also reused.
 If no such label exists, then a label will
 be inserted using `czm-tex-ref-insert-label-function', removing any
 asterisks from the end of the environment name (e.g., equation*
--> equation), and copied.
+-> equation), and copied.  Bracketed displays (\\[ ... \\]) are
+converted to equation environments before looking for a label.
 
 This function is a modification of `consult-line'."
   (interactive "P")
@@ -457,7 +485,8 @@ This function is a modification of `consult-line'."
                      (prog1 isearch-string (isearch-done)))
        :state (consult--location-state candidates)))
     (beginning-of-line)
-    (let* ((end (line-end-position))
+    (let* ((display (czm-tex-ref--number-display))
+           (end (line-end-position))
            (label
             (cond
              ;; We first check if there is an existing label on this line.
@@ -471,7 +500,7 @@ This function is a modification of `consult-line'."
                       (when (looking-at "[ \t]*\\\\label{\\([^}]+\\)}")
                         (match-string-no-properties 1)))
                     (progn
-                      (end-of-line)
+                      (unless display (end-of-line))
                       (when (and (> (length type) 1)
                                  (equal (substring type -1) "*"))
                         (LaTeX-modify-environment (substring type 0 -1)))
