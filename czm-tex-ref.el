@@ -417,9 +417,10 @@ visible part of the buffer, after a call to `widen'.
 
 If the selected line contains a label, then a reference to that
 label (either \\ref{...} or \\eqref{...}) is copied to the
-kill ring.
+kill ring.  For an environment opening line, a label at the start
+of the immediately following line (after indentation) is also reused.
 
-If the selected line does not contain a label, then a label will
+If no such label exists, then a label will
 be inserted using `czm-tex-ref-insert-label-function', removing any
 asterisks from the end of the environment name (e.g., equation*
 -> equation), and copied.
@@ -464,14 +465,17 @@ This function is a modification of `consult-line'."
               (match-string 1))
              ;; We next check for \begin{...} environments.
              ((re-search-forward "\\\\begin{\\([^}]+\\)}" end t)
-              (end-of-line)
               (let ((type (match-string 1)))
-                (when (and (> (length type)
-                              1)
-                           (equal (substring type -1)
-                                  "*"))
-                  (LaTeX-modify-environment (substring type 0 -1))))
-              (funcall czm-tex-ref-insert-label-function))
+                (or (save-excursion
+                      (forward-line 1)
+                      (when (looking-at "[ \t]*\\\\label{\\([^}]+\\)}")
+                        (match-string-no-properties 1)))
+                    (progn
+                      (end-of-line)
+                      (when (and (> (length type) 1)
+                                 (equal (substring type -1) "*"))
+                        (LaTeX-modify-environment (substring type 0 -1)))
+                      (funcall czm-tex-ref-insert-label-function)))))
              ;; We next check for \section{...} and varia.
              ((re-search-forward (concat "\\\\"
                                          (regexp-opt

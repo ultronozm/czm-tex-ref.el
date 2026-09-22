@@ -112,5 +112,50 @@
        (equal (car (get-text-property 0 'yank-handler ref))
               #'czm-tex-ref--yank-handler)))))
 
+
+(ert-deftest czm-tex-ref-tests-label-on-opening-or-following-line ()
+  (dolist (contents '("\\begin{proposition}[Identification and $L^2$ bound]\\label{prop:existing}\nBody"
+                      "\\begin{proposition}[Identification and $L^2$ bound]\n  \\label{prop:existing}\nBody"
+                      "\\begin{proposition}\n\t\\label{prop:existing}"
+                      "\\begin{proposition}\\label{prop:existing}\n\\label{prop:other}"))
+    (czm-tex-ref-tests--with-document "/tmp/source.tex" contents
+      (let ((kill-ring nil)
+            (czm-tex-ref-insert-label-function
+             (lambda () (ert-fail "Should reuse the existing label"))))
+        (cl-letf (((symbol-function 'czm-tex-ref--label-candidates)
+                   (lambda (_) '("candidate")))
+                  ((symbol-function 'consult--location-state) (lambda (_) nil))
+                  ((symbol-function 'consult--read)
+                   (lambda (&rest _) (goto-char (point-min))))
+                  ((symbol-function 'LaTeX-current-environment)
+                   (lambda (&rest _) "proposition")))
+          (czm-tex-ref-label)
+          (should (equal (substring-no-properties (car kill-ring))
+                         "\\ref{prop:existing}"))
+          (should (equal (buffer-string) contents)))))))
+
+(ert-deftest czm-tex-ref-tests-label-does-not-search-environment-body ()
+  (dolist (tail '("\n% \\label{other}"
+                  "\n\\begin{equation}\\label{other}"
+                  "\nText \\label{other}"
+                  "\n\n\\label{other}"
+                  ""))
+    (let ((contents (concat "\\begin{proposition}" tail)))
+      (czm-tex-ref-tests--with-document "/tmp/source.tex" contents
+        (let ((kill-ring nil)
+              (czm-tex-ref-insert-label-function
+               (lambda () (insert "\\label{new}") "new")))
+          (cl-letf (((symbol-function 'czm-tex-ref--label-candidates)
+                     (lambda (_) '("candidate")))
+                    ((symbol-function 'consult--location-state) (lambda (_) nil))
+                    ((symbol-function 'consult--read)
+                     (lambda (&rest _) (goto-char (point-min))))
+                    ((symbol-function 'LaTeX-current-environment)
+                     (lambda (&rest _) "proposition")))
+            (czm-tex-ref-label)
+            (should (equal (substring-no-properties (car kill-ring)) "\\ref{new}"))
+            (should (equal (buffer-string)
+                           (concat "\\begin{proposition}\\label{new}" tail)))))))))
+
 (provide 'czm-tex-ref-tests)
 ;;; czm-tex-ref-tests.el ends here
