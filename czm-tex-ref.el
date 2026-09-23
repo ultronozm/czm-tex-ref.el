@@ -421,13 +421,31 @@ The files are those found by RefTeX, in document order."
         buffers
       (cons (current-buffer) buffers))))
 
+(defun czm-tex-ref--candidate-buffer (cand)
+  "Return the buffer of location candidate CAND."
+  (let ((marker (car (get-text-property 0 'consult-location cand))))
+    (if (consp marker) (car marker) (marker-buffer marker))))
+
 (defun czm-tex-ref--group-by-buffer (cand transform)
   "Group CAND by the name of its buffer.
 If TRANSFORM is non-nil, return CAND unchanged."
   (if transform
       cand
-    (let ((marker (car (get-text-property 0 'consult-location cand))))
-      (buffer-name (if (consp marker) (car marker) (marker-buffer marker))))))
+    (buffer-name (czm-tex-ref--candidate-buffer cand))))
+
+(defun czm-tex-ref--buffer-narrow (buffers)
+  "Return a consult narrowing configuration for BUFFERS.
+The narrowing keys are 1-9 and then a-z, assigned in order."
+  (let ((alist (cl-mapcar #'cons
+                          (append (number-sequence ?1 ?9)
+                                  (number-sequence ?a ?z))
+                          buffers)))
+    (list :predicate (lambda (cand)
+                       (eq (czm-tex-ref--candidate-buffer cand)
+                           (alist-get consult--narrow alist)))
+          :keys (mapcar (lambda (pair)
+                          (cons (car pair) (buffer-name (cdr pair))))
+                        alist))))
 
 (defun czm-tex-ref--preview-state (candidates)
   "Return a state function previewing CANDIDATES without a final jump."
@@ -535,7 +553,8 @@ where it makes sense to insert a label.  If called interactively
 with prefix argument ARG, then the search takes place beyond the
 visible part of the buffer, after a call to `widen'.  With a double
 prefix argument, the search covers every file of the current multifile
-document, as determined by RefTeX.
+document, as determined by RefTeX; the candidates may then be narrowed
+to a single file using the keys 1-9 and then a-z, in document order.
 
 If the selected line contains a label, then a reference to that
 label (either \\ref{...} or \\eqref{...}) is copied to the
@@ -550,7 +569,8 @@ converted to equation environments before looking for a label.
 
 This function is a modification of `consult-line'."
   (interactive "P")
-  (let* ((multifile (>= (prefix-numeric-value arg) 16))
+  (let* ((buffers (and (>= (prefix-numeric-value arg) 16)
+                       (czm-tex-ref--document-buffers)))
          (pos
           (save-excursion
             ;; TODO: should `consult-line-numbers-widen' always be t?
@@ -560,9 +580,7 @@ This function is a modification of `consult-line'."
                     (save-restriction
                       (when arg (widen))
                       (consult--slow-operation "Collecting lines..."
-                        (czm-tex-ref--label-candidates
-                         curr-line
-                         (and multifile (czm-tex-ref--document-buffers)))))))
+                        (czm-tex-ref--label-candidates curr-line buffers)))))
               (consult--read
                candidates
                :prompt "Selection:"
@@ -571,7 +589,8 @@ This function is a modification of `consult-line'."
                :category 'consult-location
                :sort nil
                :require-match t
-               :group (and multifile #'czm-tex-ref--group-by-buffer)
+               :group (and buffers #'czm-tex-ref--group-by-buffer)
+               :narrow (and buffers (czm-tex-ref--buffer-narrow buffers))
                ;; Always add last isearch string to future history
                :add-history (list (thing-at-point 'symbol)
                                   isearch-string)

@@ -279,6 +279,19 @@ begins with an unlabeled equation."
                              candidates)
                      '("ch2.tex" "ch1.tex"))))))
 
+(ert-deftest czm-tex-ref-tests-narrow-to-file ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let* ((narrow (czm-tex-ref--buffer-narrow buffers))
+           (candidates (czm-tex-ref--label-candidates 1 buffers))
+           (consult--narrow ?2))
+      (should (equal (plist-get narrow :keys)
+                     '((?1 . "main.tex") (?2 . "ch1.tex") (?3 . "ch2.tex"))))
+      (should (equal (mapcar (lambda (cand)
+                               (czm-tex-ref--group-by-buffer cand nil))
+                             (seq-filter (plist-get narrow :predicate)
+                                         candidates))
+                     '("ch1.tex"))))))
+
 (ert-deftest czm-tex-ref-tests-label-in-other-file ()
   (czm-tex-ref-tests--with-multifile-document
     (let ((kill-ring nil)
