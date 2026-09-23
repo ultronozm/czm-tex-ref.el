@@ -365,29 +365,37 @@ does nothing special."
        (propertize (format " (%s)" label-number)
                    'face 'czm-tex-ref-label-face)))))
 
-(defun czm-tex-ref--label-candidates (curr-line)
-  "Return list of line candidates.
-Start from top if TOP non-nil.
-CURR-LINE is the current line number."
+(defun czm-tex-ref--label-candidates (curr-line &optional buffers)
+  "Return list of line candidates from BUFFERS.
+BUFFERS defaults to the current buffer; other buffers are searched after
+widening.  The list starts at the first candidate at or after line
+CURR-LINE of the current buffer, wrapping around."
   (consult--forbid-minibuffer)
   ;; (consult--fontify-all)  ; this was making everything much slower on large files
-  (let* ((buffer (current-buffer))
-	        (line (line-number-at-pos (point-min)
-                                   consult-line-numbers-widen))
-	        default-cand candidates)
-    (consult--each-line beg end
-      (when (czm-tex-ref--line-for-label-p)
-	       (push (consult--location-candidate
-               (czm-tex-ref--add-label-number
-                (buffer-substring (line-beginning-position)
-                                  (line-end-position)))
-	              (cons buffer beg)
-               line line)
-	             candidates)
-	       (when (and (not default-cand)
-                   (>= line curr-line))
-	         (setq default-cand candidates)))
-      (cl-incf line))
+  (let ((current (current-buffer))
+        (index 0)
+        default-cand candidates)
+    (dolist (buffer (or buffers (list current)))
+      (with-current-buffer buffer
+        (save-restriction
+          (unless (eq buffer current) (widen))
+          (let ((line (line-number-at-pos (point-min)
+                                          consult-line-numbers-widen)))
+            (consult--each-line beg end
+              (when (czm-tex-ref--line-for-label-p)
+                (push (consult--location-candidate
+                       (czm-tex-ref--add-label-number
+                        (buffer-substring (line-beginning-position)
+                                          (line-end-position)))
+                       (cons buffer beg)
+                       line index)
+                      candidates)
+                (cl-incf index)
+                (when (and (not default-cand)
+                           (eq buffer current)
+                           (>= line curr-line))
+                  (setq default-cand candidates)))
+              (cl-incf line))))))
     (unless candidates
       (user-error "No lines"))
     (nreverse
@@ -396,6 +404,36 @@ CURR-LINE is the current line number."
        (let ((before (cdr default-cand)))
          (setcdr default-cand nil)
          (nconc before candidates))))))
+
+(defun czm-tex-ref--document-buffers ()
+  "Return buffers visiting the files of the current document.
+The files are those found by RefTeX, in document order."
+  (reftex-access-scan-info)
+  (let ((buffers
+         (delete-dups
+          (delq nil
+                (mapcar (lambda (file)
+                          (and (stringp file)
+                               (file-exists-p file)
+                               (find-file-noselect file)))
+                        (reftex-all-document-files))))))
+    (if (memq (current-buffer) buffers)
+        buffers
+      (cons (current-buffer) buffers))))
+
+(defun czm-tex-ref--group-by-buffer (cand transform)
+  "Group CAND by the name of its buffer.
+If TRANSFORM is non-nil, return CAND unchanged."
+  (if transform
+      cand
+    (let ((marker (car (get-text-property 0 'consult-location cand))))
+      (buffer-name (if (consp marker) (car marker) (marker-buffer marker))))))
+
+(defun czm-tex-ref--preview-state (candidates)
+  "Return a state function previewing CANDIDATES without a final jump."
+  (let ((state (consult--location-state candidates)))
+    (lambda (action cand)
+      (funcall state action (unless (eq action 'return) cand)))))
 
 (defun czm-tex-ref--line-match (selected candidates input &rest _)
   "Variant of `consult--line-match' that puts the point at bol.
@@ -441,6 +479,53 @@ Displays zero-padded line numbers without relying on Consult internals."
              (face (if (< line curr) before-face after-face)))
         (list cand (propertize (format fmt line) 'face face) "")))))
 
+(defun czm-tex-ref--copy-label-at-point ()
+  "Copy a reference to the label of the current line, adding one if needed.
+See `czm-tex-ref-label' for details."
+  (beginning-of-line)
+  (let* ((display (czm-tex-ref--number-display))
+         (end (line-end-position))
+         (label
+          (cond
+           ;; We first check if there is an existing label on this line.
+           ((re-search-forward "\\\\label{\\([^}]+\\)}" end t)
+            (match-string 1))
+           ;; We next check for \begin{...} environments.
+           ((re-search-forward "\\\\begin{\\([^}]+\\)}" end t)
+            (let ((type (match-string 1)))
+              (or (save-excursion
+                    (forward-line 1)
+                    (when (looking-at "[ \t]*\\\\label{\\([^}]+\\)}")
+                      (match-string-no-properties 1)))
+                  (progn
+                    (unless display (end-of-line))
+                    (when (and (> (length type) 1)
+                               (equal (substring type -1) "*"))
+                      (LaTeX-modify-environment (substring type 0 -1)))
+                    (funcall czm-tex-ref-insert-label-function)))))
+           ;; We next check for \section{...} and varia.
+           ((re-search-forward (concat "\\\\"
+                                       (regexp-opt
+                                        (mapcar #'car reftex-section-levels))
+                                       "{\\([^}]*\\)}")
+                               end t)
+            (goto-char (match-beginning 0))
+            (forward-list)
+            (funcall czm-tex-ref-insert-label-function))
+           ;; We next check for \item's.
+           ((re-search-forward "\\\\item" end t)
+            (funcall czm-tex-ref-insert-label-function))
+           ;; This shouldn't happen because of the way candidates
+           ;; are constructed.
+           (t
+            (error "No label found"))))
+         (reftype (if (member (LaTeX-current-environment)
+                              '("equation" "align" "enumerate"))
+                      "eqref"
+                    "ref")))
+    (kill-new (czm-tex-ref--propertize-ref
+               (concat "\\" reftype "{" label "}")))))
+
 ;;;###autoload
 (defun czm-tex-ref-label (&optional arg)
   "Use consult to insert and copy a LaTeX label.
@@ -448,7 +533,9 @@ Displays zero-padded line numbers without relying on Consult internals."
 Use `consult' to select a line which either contains a label, or
 where it makes sense to insert a label.  If called interactively
 with prefix argument ARG, then the search takes place beyond the
-visible part of the buffer, after a call to `widen'.
+visible part of the buffer, after a call to `widen'.  With a double
+prefix argument, the search covers every file of the current multifile
+document, as determined by RefTeX.
 
 If the selected line contains a label, then a reference to that
 label (either \\ref{...} or \\eqref{...}) is copied to the
@@ -463,78 +550,45 @@ converted to equation environments before looking for a label.
 
 This function is a modification of `consult-line'."
   (interactive "P")
-  (save-excursion
-    ;; TODO: should `consult-line-numbers-widen' always be t?
-    (let* ((curr-line (line-number-at-pos (point)
-                                          consult-line-numbers-widen))
-           (candidates
-            (save-restriction
-              (when arg (widen))
-              (consult--slow-operation "Collecting lines..."
-                (czm-tex-ref--label-candidates curr-line)))))
-      (consult--read
-       candidates
-       :prompt "Selection:"
-       ;; :annotate #'czm-tex-label-annotate
-       ;; :annotate (czm-tex-ref--line-annotate curr-line)
-       :category 'consult-location
-       :sort nil
-       :require-match t
-       ;; Always add last isearch string to future history
-       :add-history (list (thing-at-point 'symbol)
-                          isearch-string)
-       :history '(:input consult--line-history)
-       :lookup #'czm-tex-ref--line-match
-       ;; :lookup #'czm-tex-ref--line-match
-       ;; :lookup #'consult--line-match
-       :default (car candidates)
-       ;; Add isearch-string as initial input if starting from isearch
-       :initial (and isearch-mode
-                     (prog1 isearch-string (isearch-done)))
-       :state (consult--location-state candidates)))
-    (beginning-of-line)
-    (let* ((display (czm-tex-ref--number-display))
-           (end (line-end-position))
-           (label
-            (cond
-             ;; We first check if there is an existing label on this line.
-             ((re-search-forward "\\\\label{\\([^}]+\\)}" end t)
-              (match-string 1))
-             ;; We next check for \begin{...} environments.
-             ((re-search-forward "\\\\begin{\\([^}]+\\)}" end t)
-              (let ((type (match-string 1)))
-                (or (save-excursion
-                      (forward-line 1)
-                      (when (looking-at "[ \t]*\\\\label{\\([^}]+\\)}")
-                        (match-string-no-properties 1)))
-                    (progn
-                      (unless display (end-of-line))
-                      (when (and (> (length type) 1)
-                                 (equal (substring type -1) "*"))
-                        (LaTeX-modify-environment (substring type 0 -1)))
-                      (funcall czm-tex-ref-insert-label-function)))))
-             ;; We next check for \section{...} and varia.
-             ((re-search-forward (concat "\\\\"
-                                         (regexp-opt
-                                          (mapcar #'car reftex-section-levels))
-                                         "{\\([^}]*\\)}")
-                                 end t)
-              (goto-char (match-beginning 0))
-              (forward-list)
-              (funcall czm-tex-ref-insert-label-function))
-             ;; We next check for \item's.
-             ((re-search-forward "\\\\item" end t)
-              (funcall czm-tex-ref-insert-label-function))
-             ;; This shouldn't happen because of the way candidates
-             ;; are constructed.
-             (t
-              (error "No label found"))))
-           (reftype (if (member (LaTeX-current-environment)
-                                '("equation" "align" "enumerate"))
-                        "eqref"
-                      "ref")))
-      (kill-new (czm-tex-ref--propertize-ref
-                 (concat "\\" reftype "{" label "}"))))))
+  (let* ((multifile (>= (prefix-numeric-value arg) 16))
+         (pos
+          (save-excursion
+            ;; TODO: should `consult-line-numbers-widen' always be t?
+            (let* ((curr-line (line-number-at-pos (point)
+                                                  consult-line-numbers-widen))
+                   (candidates
+                    (save-restriction
+                      (when arg (widen))
+                      (consult--slow-operation "Collecting lines..."
+                        (czm-tex-ref--label-candidates
+                         curr-line
+                         (and multifile (czm-tex-ref--document-buffers)))))))
+              (consult--read
+               candidates
+               :prompt "Selection:"
+               ;; :annotate #'czm-tex-label-annotate
+               ;; :annotate (czm-tex-ref--line-annotate curr-line)
+               :category 'consult-location
+               :sort nil
+               :require-match t
+               :group (and multifile #'czm-tex-ref--group-by-buffer)
+               ;; Always add last isearch string to future history
+               :add-history (list (thing-at-point 'symbol)
+                                  isearch-string)
+               :history '(:input consult--line-history)
+               :lookup #'czm-tex-ref--line-match
+               :default (car candidates)
+               ;; Add isearch-string as initial input if starting from isearch
+               :initial (and isearch-mode
+                             (prog1 isearch-string (isearch-done)))
+               ;; Stay put, even if the selection is in another file.
+               :state (czm-tex-ref--preview-state candidates))))))
+    (with-current-buffer (if (markerp pos) (marker-buffer pos) (current-buffer))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char pos)
+          (czm-tex-ref--copy-label-at-point))))))
 
 ;;;; Citations
 

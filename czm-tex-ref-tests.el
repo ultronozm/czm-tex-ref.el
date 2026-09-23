@@ -144,7 +144,7 @@
             (czm-tex-ref-insert-label-function
              (lambda () (ert-fail "Should reuse the existing label"))))
         (cl-letf (((symbol-function 'czm-tex-ref--label-candidates)
-                   (lambda (_) '("candidate")))
+                   (lambda (&rest _) '("candidate")))
                   ((symbol-function 'consult--location-state) (lambda (_) nil))
                   ((symbol-function 'consult--read)
                    (lambda (&rest _) (goto-char (point-min))))
@@ -167,7 +167,7 @@
               (czm-tex-ref-insert-label-function
                (lambda () (insert "\\label{new}") "new")))
           (cl-letf (((symbol-function 'czm-tex-ref--label-candidates)
-                     (lambda (_) '("candidate")))
+                     (lambda (&rest _) '("candidate")))
                     ((symbol-function 'consult--location-state) (lambda (_) nil))
                     ((symbol-function 'consult--read)
                      (lambda (&rest _) (goto-char (point-min))))
@@ -235,6 +235,83 @@
       (goto-char (point-min))
       (should-error (czm-tex-ref--number-display) :type 'user-error)
       (should (equal (buffer-string) contents)))))
+
+(defmacro czm-tex-ref-tests--with-multifile-document (&rest body)
+  "Run BODY visiting chapter two of a temporary multifile document.
+The master file main.tex inputs ch1.tex and ch2.tex, each of which
+begins with an unlabeled equation."
+  (declare (indent 0) (debug t))
+  `(let* ((dir (file-name-as-directory (make-temp-file "czm-tex-ref" t)))
+          (enable-local-variables :all)
+          (reftex-save-parse-info nil)
+          (inhibit-message t)
+          (buffers nil))
+     (unwind-protect
+         (progn
+           (with-temp-file (expand-file-name "main.tex" dir)
+             (insert "\\documentclass{article}\n\\begin{document}\n"
+                     "\\input{ch1}\n\\input{ch2}\n\\end{document}\n"))
+           (dolist (name '("ch1" "ch2"))
+             (with-temp-file (expand-file-name (concat name ".tex") dir)
+               (insert "\\begin{equation}\n  x\n\\end{equation}\n"
+                       "%%% Local Variables:\n%%% TeX-master: \"main\"\n"
+                       "%%% End:\n")))
+           (with-current-buffer
+               (find-file-noselect (expand-file-name "ch2.tex" dir))
+             (setq buffers (czm-tex-ref--document-buffers))
+             ,@body))
+       (dolist (buffer buffers)
+         (with-current-buffer buffer (set-buffer-modified-p nil))
+         (kill-buffer buffer))
+       (delete-directory dir t))))
+
+(ert-deftest czm-tex-ref-tests-document-candidates ()
+  (czm-tex-ref-tests--with-multifile-document
+    (should (equal (mapcar (lambda (buffer)
+                             (file-name-nondirectory (buffer-file-name buffer)))
+                           buffers)
+                   '("main.tex" "ch1.tex" "ch2.tex")))
+    (let ((candidates (czm-tex-ref--label-candidates 1 buffers)))
+      ;; Identical lines in different files remain distinct candidates.
+      (should (= (length (delete-dups (copy-sequence candidates))) 2))
+      (should (equal (mapcar (lambda (cand)
+                               (czm-tex-ref--group-by-buffer cand nil))
+                             candidates)
+                     '("ch2.tex" "ch1.tex"))))))
+
+(ert-deftest czm-tex-ref-tests-label-in-other-file ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let ((kill-ring nil)
+          (ch1 (find-buffer-visiting (expand-file-name "ch1.tex" dir)))
+          (czm-tex-ref-insert-label-function
+           (lambda () (insert "\\label{new}") "new")))
+      (goto-char (point-max))
+      (cl-letf (((symbol-function 'consult--read)
+                 (lambda (candidates &rest _)
+                   (should (= (length candidates) 2))
+                   (with-current-buffer ch1 (copy-marker (point-min))))))
+        (czm-tex-ref-label '(16)))
+      (should (equal (substring-no-properties (car kill-ring))
+                     "\\eqref{new}"))
+      (should (equal (get-text-property 0 'czm-tex-ref-source (car kill-ring))
+                     (expand-file-name "main.tex" dir)))
+      (with-current-buffer ch1
+        (should (string-prefix-p "\\begin{equation}\\label{new}\n"
+                                 (buffer-string))))
+      (should-not (buffer-modified-p))
+      (should (= (point) (point-max))))))
+
+(ert-deftest czm-tex-ref-tests-selection-does-not-switch-buffer ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let* ((ch2 (current-buffer))
+           (ch1 (find-buffer-visiting (expand-file-name "ch1.tex" dir)))
+           (state (czm-tex-ref--preview-state
+                   (czm-tex-ref--label-candidates 1 buffers))))
+      (switch-to-buffer ch2)
+      (funcall state 'return (with-current-buffer ch1
+                               (copy-marker (point-min))))
+      (should (eq (window-buffer) ch2))
+      (should (eq (current-buffer) ch2)))))
 
 (provide 'czm-tex-ref-tests)
 ;;; czm-tex-ref-tests.el ends here
