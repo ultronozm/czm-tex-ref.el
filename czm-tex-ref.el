@@ -255,21 +255,31 @@ if no declaration occurs before LIMIT, or the end of the buffer."
   "Declare SOURCE via \\externaldocument in the current document.
 SOURCE is the master file of the document from which a reference was
 copied.  Do nothing if SOURCE is the current buffer's master file, or if
-a declaration is already present.  Insert the declaration after the last
-existing one, or failing that, after the \\usepackage{xr-hyper} (or xr)
-line, or failing that, just before \\begin{document}, in which case
+a declaration is already present.  Work in the master buffer, preserving
+its unsaved edits.  Insert the declaration after the last existing one,
+or failing that, after the \\usepackage{xr-hyper} (or xr) line, or
+failing that, just before \\begin{document}, in which case
 \\usepackage{xr-hyper} is added too.  Return a plist containing the
 declaration's prefix and, when text was inserted, markers bounding that
 text."
-  (let* ((current (czm-tex-ref--master-file))
-         (slug (file-name-sans-extension
-                (if current
-                    (file-relative-name source (file-name-directory current))
-                  (file-name-nondirectory source))))
-         (preamble-end (czm-tex-ref--preamble-end)))
+  (let ((master (czm-tex-ref--master-file)))
+    (unless (and master (czm-tex-ref--same-file-p source master))
+      (with-current-buffer
+          (if (and master
+                   (not (czm-tex-ref--same-file-p
+                         master (buffer-file-name (buffer-base-buffer)))))
+              (find-file-noselect master)
+            (current-buffer))
+        (czm-tex-ref--ensure-externaldocument-in-buffer
+         (file-name-sans-extension
+          (if master
+              (file-relative-name source (file-name-directory master))
+            (file-name-nondirectory source))))))))
+
+(defun czm-tex-ref--ensure-externaldocument-in-buffer (slug)
+  "Ensure the current buffer's preamble declares the external file SLUG."
+  (let ((preamble-end (czm-tex-ref--preamble-end)))
     (cond
-     ((and current (czm-tex-ref--same-file-p source current))
-      nil)
      ((not preamble-end)
       (message "No preamble found; \\externaldocument{%s} not added" slug)
       nil)
@@ -334,7 +344,11 @@ current document declares that source via \\externaldocument."
               (delete-region beg end)
               (when (and (marker-position (car inserted))
                          (marker-position (cdr inserted)))
-                (delete-region (car inserted) (cdr inserted)))
+                (with-current-buffer (marker-buffer (car inserted))
+                  (save-excursion
+                    (save-restriction
+                      (widen)
+                      (delete-region (car inserted) (cdr inserted))))))
               (set-marker (car inserted) nil)
               (set-marker (cdr inserted) nil))))))
 

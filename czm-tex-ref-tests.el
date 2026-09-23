@@ -265,6 +265,61 @@ begins with an unlabeled equation."
          (kill-buffer buffer))
        (delete-directory dir t))))
 
+(ert-deftest czm-tex-ref-tests-chapter-yank-uses-master-prefix ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let ((master (car buffers))
+          (chapter (current-buffer)))
+      ;; The declaration exists only in the unsaved master buffer.
+      (with-current-buffer master
+        (goto-char (point-min))
+        (forward-line 1)
+        (insert "\\usepackage{xr}\n\\externaldocument[ext-]{outside}\n"))
+      (let ((original (with-current-buffer master (buffer-string)))
+            (master-point (with-current-buffer master (point))))
+        (goto-char (point-min))
+        (let ((kill-ring (list (propertize
+                               "\\ref{answer}"
+                               'yank-handler (list #'czm-tex-ref--yank-handler)
+                               'czm-tex-ref-source
+                               (expand-file-name "outside.tex" dir)))))
+          (yank))
+        (should (eq (current-buffer) chapter))
+        (should (string-prefix-p "\\ref{ext-answer}" (buffer-string)))
+        (with-current-buffer master
+          (should (equal (buffer-string) original))
+          (should (= (point) master-point)))))))
+
+(ert-deftest czm-tex-ref-tests-chapter-yank-pop-removes-master-declaration ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let* ((master (car buffers))
+           (chapter (current-buffer))
+           (original (buffer-string))
+           (master-original (with-current-buffer master (buffer-string)))
+           (kill-ring (list (propertize
+                            "\\ref{answer}"
+                            'yank-handler (list #'czm-tex-ref--yank-handler)
+                            'czm-tex-ref-source
+                            (expand-file-name "outside.tex" dir))
+                           "replacement")))
+      (goto-char (point-min))
+      (yank)
+      (should (eq (current-buffer) chapter))
+      (should (equal (buffer-string) (concat "\\ref{answer}" original)))
+      (with-current-buffer master
+        (should (string-match-p
+                 (regexp-quote "\\externaldocument{outside}\n")
+                 (buffer-string)))
+        ;; Cleanup must also work when the master has since been narrowed.
+        (narrow-to-region (point-max) (point-max)))
+      (let ((last-command 'yank))
+        (yank-pop 1))
+      (should (eq (current-buffer) chapter))
+      (should (equal (buffer-string) (concat "replacement" original)))
+      (with-current-buffer master
+        (should (buffer-narrowed-p))
+        (widen)
+        (should (equal (buffer-string) master-original))))))
+
 (ert-deftest czm-tex-ref-tests-document-candidates ()
   (czm-tex-ref-tests--with-multifile-document
     (should (equal (mapcar (lambda (buffer)
