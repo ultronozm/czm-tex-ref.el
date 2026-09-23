@@ -113,6 +113,27 @@
               #'czm-tex-ref--yank-handler)))))
 
 
+(ert-deftest czm-tex-ref-tests-propertize-ref-records-master-file ()
+  (czm-tex-ref-tests--with-document "/tmp/project/sub/chapter.tex" ""
+    (setq-local TeX-master "../main")
+    (should
+     (equal (get-text-property
+             0 'czm-tex-ref-source (czm-tex-ref--propertize-ref "\\ref{a}"))
+            "/tmp/project/main.tex"))))
+
+(ert-deftest czm-tex-ref-tests-yank-within-same-document ()
+  (czm-tex-ref-tests--with-document
+      "/tmp/project/sub/other.tex"
+      "\\documentclass{article}\n\\begin{document}\n"
+    (setq-local TeX-master "../main")
+    (czm-tex-ref--yank-handler
+     (propertize "\\ref{answer}"
+                 'czm-tex-ref-source "/tmp/project/main.tex"))
+    (should
+     (equal (buffer-string)
+            "\\documentclass{article}\n\\begin{document}\n\\ref{answer}"))))
+
+
 (ert-deftest czm-tex-ref-tests-label-on-opening-or-following-line ()
   (dolist (contents '("\\begin{proposition}[Identification and $L^2$ bound]\\label{prop:existing}\nBody"
                       "\\begin{proposition}[Identification and $L^2$ bound]\n  \\label{prop:existing}\nBody"

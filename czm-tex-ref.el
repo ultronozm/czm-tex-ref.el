@@ -181,9 +181,9 @@ This function should be called at the beginning of a line."
 (defcustom czm-tex-ref-manage-externaldocument t
   "Whether yanking a copied reference manages \\externaldocument.
 When non-nil, yanking a reference copied by `czm-tex-ref-label' into a
-LaTeX buffer visiting a different file inserts a corresponding
-\\externaldocument declaration into the preamble, unless one is already
-present."
+LaTeX buffer of a different document (that is, with a different master
+file) inserts a corresponding \\externaldocument declaration into the
+preamble, unless one is already present."
   :type 'boolean
   :group 'czm-tex-ref)
 
@@ -246,16 +246,22 @@ if no declaration occurs before LIMIT, or the end of the buffer."
   (or (equal (expand-file-name file1) (expand-file-name file2))
       (file-equal-p file1 file2)))
 
+(defun czm-tex-ref--master-file ()
+  "Return the absolute master file of the current buffer, or nil."
+  (when-let* ((file (buffer-file-name (buffer-base-buffer))))
+    (expand-file-name (TeX-master-file t) (file-name-directory file))))
+
 (defun czm-tex-ref--ensure-externaldocument (source)
   "Declare SOURCE via \\externaldocument in the current document.
-SOURCE is the tex file from which a reference was copied.  Do nothing if
-SOURCE is the file visited by the current buffer, or if a declaration is
-already present.  Insert the declaration after the last existing one, or
-failing that, after the \\usepackage{xr-hyper} (or xr) line, or failing
-that, just before \\begin{document}, in which case \\usepackage{xr-hyper}
-is added too.  Return a plist containing the declaration's prefix and,
-when text was inserted, markers bounding that text."
-  (let* ((current (buffer-file-name (buffer-base-buffer)))
+SOURCE is the master file of the document from which a reference was
+copied.  Do nothing if SOURCE is the current buffer's master file, or if
+a declaration is already present.  Insert the declaration after the last
+existing one, or failing that, after the \\usepackage{xr-hyper} (or xr)
+line, or failing that, just before \\begin{document}, in which case
+\\usepackage{xr-hyper} is added too.  Return a plist containing the
+declaration's prefix and, when text was inserted, markers bounding that
+text."
+  (let* ((current (czm-tex-ref--master-file))
          (slug (file-name-sans-extension
                 (if current
                     (file-relative-name source (file-name-directory current))
@@ -310,8 +316,8 @@ when text was inserted, markers bounding that text."
 (defun czm-tex-ref--yank-handler (string)
   "Insert STRING, managing \\externaldocument declarations.
 If STRING records a source file (see `czm-tex-ref--propertize-ref') and
-was yanked into a LaTeX buffer visiting a different file, ensure that
-the current document declares that source via \\externaldocument."
+was yanked into a LaTeX buffer of a different document, ensure that the
+current document declares that source via \\externaldocument."
   (let* ((source (get-text-property 0 'czm-tex-ref-source string))
          (declaration
           (when (and source
@@ -333,11 +339,13 @@ the current document declares that source via \\externaldocument."
               (set-marker (cdr inserted) nil))))))
 
 (defun czm-tex-ref--propertize-ref (ref)
-  "Return REF, recording the current buffer's file as its source.
+  "Return REF, recording the current buffer's master file as its source.
 The returned string carries a `yank-handler' property so that yanking it
 into another document can insert the corresponding \\externaldocument
-declaration; see `czm-tex-ref-manage-externaldocument'."
-  (if-let* ((file (buffer-file-name (buffer-base-buffer))))
+declaration; see `czm-tex-ref-manage-externaldocument'.  Recording the
+master file means that yanking into another file of the same document
+does nothing special."
+  (if-let* ((file (czm-tex-ref--master-file)))
       (propertize ref
                   'czm-tex-ref-source file
                   'yank-handler (list #'czm-tex-ref--yank-handler))
