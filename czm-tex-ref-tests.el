@@ -381,5 +381,19 @@ begins with an unlabeled equation."
       (should (eq (window-buffer) ch2))
       (should (eq (current-buffer) ch2)))))
 
+(ert-deftest czm-tex-ref-tests-bib-uncached-entry ()
+  (with-temp-buffer
+    (bibtex-mode)
+    ;; Field-like text in the last field confuses BibTeX's backward search
+    ;; if the cached display field is inserted from the end of the entry.
+    (insert "@article{test,\n author = {Someone},\n title = {A title},\n year = {2026},\n abstract = {x, y=6}\n}\n")
+    (let ((candidates (czm-tex-ref--bib-candidates-from-buffer)))
+      (should (= (length candidates) 1))
+      (should (string-prefix-p "(2026) Someone - A title" (car candidates)))
+      (goto-char (point-min))
+      (should (equal (cdr (assoc "display-string" (bibtex-parse-entry t)))
+                     "(2026) Someone - A title"))
+      (should (= (length (czm-tex-ref--bib-candidates-from-buffer)) 1)))))
+
 (provide 'czm-tex-ref-tests)
 ;;; czm-tex-ref-tests.el ends here

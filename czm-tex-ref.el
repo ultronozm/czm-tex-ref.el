@@ -667,6 +667,7 @@ Assumes current buffer contains BibTeX entries."
                  (display
                   (or (cdr (assoc "display-string" entry))
                       (let* ((display-string (czm-tex-ref--bib-display-string)))
+                        (goto-char beg)
                         (bibtex-make-field `("display-string" "for bibtex entry selection" ,display-string) t)
                         display-string))))
             (push (consult--location-candidate
