@@ -427,13 +427,36 @@ The files are those found by RefTeX, in document order."
          (delete-dups
           (delq nil
                 (mapcar (lambda (file)
-                          (and (stringp file)
-                               (file-exists-p file)
-                               (find-file-noselect file)))
+                          (cond
+                           ((buffer-live-p file) file)
+                           ((stringp file)
+                            (or (find-buffer-visiting file)
+                                (and (file-exists-p file)
+                                     (find-file-noselect file))))))
                         (reftex-all-document-files))))))
     (if (memq (current-buffer) buffers)
         buffers
       (cons (current-buffer) buffers))))
+
+(defcustom czm-tex-ref-document-buffer-filter nil
+  "Predicate deciding which buffers `czm-tex-ref-search-document' searches.
+When nil, search every buffer of the current document.  Otherwise,
+call this function with each buffer and include it when non-nil is returned."
+  :type '(choice (const :tag "All document buffers" nil) function)
+  :group 'czm-tex-ref)
+
+;;;###autoload
+(defun czm-tex-ref-search-document ()
+  "Search the current RefTeX document with `consult-line-multi'.
+Visit unopened files and search their buffer contents, including unsaved
+changes.  Preserve document order and respect
+`czm-tex-ref-document-buffer-filter'."
+  (interactive)
+  (let ((buffers (czm-tex-ref--document-buffers)))
+    (when czm-tex-ref-document-buffer-filter
+      (setq buffers (seq-filter czm-tex-ref-document-buffer-filter buffers)))
+    (unless buffers (user-error "No document buffers to search"))
+    (consult-line-multi (list :buffer-list buffers :sort nil :filter nil))))
 
 (defun czm-tex-ref--candidate-buffer (cand)
   "Return the buffer of location candidate CAND."

@@ -84,6 +84,14 @@ The latter workflow feels much quicker and more fluid to me.
 ** References to other documents
 The same copy/yank workflow extends to cross-document references in the style of the [[https://ctan.org/pkg/xr][xr]]/[[https://ctan.org/pkg/xr-hyper][xr-hyper]] packages: run =czm-tex-ref-label= in the document containing the target label, switch to the referencing document, and yank.  If the reference was copied from a different document (that is, one with a different master file), yanking it also inserts the corresponding =\externaldocument{...}= declaration into the preamble (after any existing declarations, after the =xr=/=xr-hyper= usepackage line, or before =\begin{document}=, adding =\usepackage{xr-hyper}= in the last case), unless it is already declared.  When yanking into a chapter, declarations are read or added in the master buffer, preserving unsaved edits and leaving that buffer unsaved.  If an existing declaration specifies a prefix, that prefix is applied to the yanked reference.  Set =czm-tex-ref-manage-externaldocument= to =nil= to disable this.
 
+** Searching the document
+
+=M-x czm-tex-ref-search-document= searches all files of the current RefTeX
+document using =consult-line-multi=.  Unopened files are visited, unsaved
+buffer contents are included, and buffers appear in document order.  Set
+=czm-tex-ref-document-buffer-filter= to a predicate accepting a buffer if
+you want to exclude some files from this search.
+
 ** Citations
 
 [[https://www.gnu.org/software/auctex/manual/reftex/index.html][reftex]] provides one basic function for inserting citations, [[https://www.gnu.org/software/auctex/manual/reftex/Creating-Citations.html#Creating-Citations][reftex-citation]].  The function =czm-tex-ref-bib= is analogous, but with two differences:

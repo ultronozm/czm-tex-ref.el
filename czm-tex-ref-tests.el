@@ -334,6 +334,36 @@ begins with an unlabeled equation."
                              candidates)
                      '("ch2.tex" "ch1.tex"))))))
 
+(ert-deftest czm-tex-ref-tests-search-document ()
+  (czm-tex-ref-tests--with-multifile-document
+    (let* ((chapter (current-buffer))
+           (first (cadr buffers))
+           (consult-buffer-filter '("ch1"))
+           (czm-tex-ref-document-buffer-filter nil)
+           query)
+      (insert "Unsaved search text\n")
+      (kill-buffer first)
+      (setq buffers (delq first buffers))
+      (cl-letf (((symbol-function 'consult-line-multi)
+                 (lambda (arg) (setq query arg))))
+        (czm-tex-ref-search-document)
+        (setq buffers (apply #'consult--buffer-query query))
+        (should (equal (mapcar (lambda (buffer)
+                                (file-name-nondirectory
+                                 (buffer-file-name buffer)))
+                              buffers)
+                       '("main.tex" "ch1.tex" "ch2.tex")))
+        (should (eq (caddr buffers) chapter))
+        (should (buffer-modified-p chapter))
+        (should (string-match-p "Unsaved search text" (buffer-string)))
+        (let ((czm-tex-ref-document-buffer-filter
+               (lambda (buffer) (eq buffer chapter))))
+          (czm-tex-ref-search-document)
+          (should (equal (apply #'consult--buffer-query query)
+                         (list chapter))))
+        (let ((czm-tex-ref-document-buffer-filter #'ignore))
+          (should-error (czm-tex-ref-search-document) :type 'user-error))))))
+
 (ert-deftest czm-tex-ref-tests-narrow-to-file ()
   (czm-tex-ref-tests--with-multifile-document
     (let* ((narrow (czm-tex-ref--buffer-narrow buffers))
